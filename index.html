@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4eddb">
+<title>脏小猪 · Muddy Pigs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%232f493b'/%3E%3Cpath d='M9 17 7 8l12 6q6-3 12 0l10-6-2 12c6 15-3 22-15 22C10 42 4 31 9 17' fill='%23efac94'/%3E%3Cellipse cx='24' cy='31' rx='10' ry='6' fill='%23bf7867'/%3E%3Cpath d='M20 30v3m8-3v3M15 23v2m18-2v2' stroke='%233b3932' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main class="app">
+  <header class="mast"><div id="brand"></div><nav id="nav" aria-label="菜单"></nav></header>
+  <div class="workspace">
+    <section class="play-column">
+      <div class="farms">
+        <section class="farm other"><header class="farm-head" id="other-head"></header><div class="pasture"><canvas id="other-canvas" aria-hidden="true"></canvas><div class="pens" id="other-pens"></div></div></section>
+        <section class="farm own"><header class="farm-head" id="own-head"></header><div class="pasture"><canvas id="own-canvas" aria-hidden="true"></canvas><div class="pens" id="own-pens"></div></div></section>
+      </div>
+      <section class="hand-zone"><header class="hand-head" id="hand-head"></header><div id="hand" class="hand"></div><div id="commands" class="commands"></div></section>
+    </section>
+    <aside class="table-side"><section class="turn panel" id="turn"></section><button type="button" data-act="history" id="mobile-ledger"></button><div id="mobile-recent" hidden></div><section class="supply panel" id="supply"></section><section class="journal panel" id="journal"></section></aside>
+  </div>
+</main>
+<div id="announcement" role="status" aria-live="polite" class="sr-only"></div>
+<div id="overlay"></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
