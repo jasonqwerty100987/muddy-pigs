@@ -11,6 +11,16 @@ import {
 import { cards, issues, ruleText, icon } from "./copy.js";
 import { drawPigPortrait, mountFarm } from "./farm.js";
 import { art } from "./art.js";
+import { FarmRoom, savedRoom, loadLibrary, levels } from "./room.js";
+import {
+  escapeHTML,
+  levelName,
+  homeHTML,
+  difficultyHTML,
+  lobbyHTML,
+  roomMessage,
+  roomInvite,
+} from "./entrance.js";
 
 const $ = (id) => document.getElementById(id);
 const read = (key) => {
@@ -40,19 +50,32 @@ const cardName = (kind) => translated(cards[kind][0]);
 const value = (name, attr = "") => `<button type="button" data-act="${name}" ${attr}>`;
 const navButton = (act, img, label, extra = "") =>
   `${value(act, `class="nav-button ${extra}" aria-label="${label}" title="${label}"`)}${icon(img)}<span>${label}</span></button>`;
-let state = read("match");
-if (state?.version !== 1 || !state?.players?.length) state = newGame();
-const save = () => store("match", state);
-save();
-let viewer = state.mode === "ai" ? 0 : state.turn;
-let opponent = (viewer + 1) % state.players.length;
+let state = null,
+  screen = "home",
+  room = null,
+  connecting = false,
+  entryMessage = "",
+  qr = "",
+  qrPending = false;
+let nickname = String(read("nickname") || "").slice(0, 20);
+const incoming = new URL(location.href).searchParams.get("room");
+let joinCode = /^\d{6}$/.test(incoming || "") ? incoming : "";
+let seenMatch = null,
+  seenEvent = 0,
+  levelContext = "quick",
+  soloLevel = "medium";
+const save = () => {
+  if (state && state.mode !== "online") store("match", state);
+};
+let viewer = 0,
+  opponent = 1;
 let selection = null,
   notice = "",
   phase = "ready",
   currentEvent = null,
   aiAction = null;
 let mobileLogOpen = false;
-let modal = state.winner !== null ? "victory" : state.mode === "local" ? "pass" : null;
+let modal = joinCode ? "join" : null;
 let setupMode = "ai",
   setupSeats = 2,
   inspected = null,
@@ -61,19 +84,34 @@ let setupMode = "ai",
   focusBefore = null;
 const farms = { own: mountFarm($("own-canvas")), other: mountFarm($("other-canvas")) };
 const seatName = (seat) =>
-  state.mode === "ai"
-    ? seat === 0
-      ? l("你", "You")
-      : l("榛果", "Hazel")
-    : l(`玩家 ${seat + 1}`, `Player ${seat + 1}`);
+  state.mode === "online"
+    ? escapeHTML(room.snapshot.seats[seat].name)
+    : state.mode === "ai"
+      ? seat === 0
+        ? state.humanName
+          ? escapeHTML(state.humanName)
+          : l("你", "You")
+        : l("榛果", "Hazel")
+      : l(`玩家 ${seat + 1}`, `Player ${seat + 1}`);
 const fieldName = (seat) =>
-  state.mode === "ai"
-    ? seat === 0
+  state.mode === "online"
+    ? seat === viewer
       ? l("我的农场", "My farm")
-      : l("榛果的农场", "Hazel’s farm")
-    : l(`玩家 ${seat + 1} 的农场`, `Player ${seat + 1}’s farm`);
+      : l(`${seatName(seat)}的农场`, `${seatName(seat)}’s farm`)
+    : state.mode === "ai"
+      ? seat === 0
+        ? l("我的农场", "My farm")
+        : l("榛果的农场", "Hazel’s farm")
+      : l(`玩家 ${seat + 1} 的农场`, `Player ${seat + 1}’s farm`);
 const currentCard = () => (selection === null ? null : state.players[viewer].hand[selection]);
-const canAct = () => phase === "ready" && !modal && state.winner === null && state.turn === viewer;
+const canAct = () =>
+  screen === "table" &&
+  !room?.busy &&
+  !room?.lost &&
+  phase === "ready" &&
+  !modal &&
+  state.winner === null &&
+  state.turn === viewer;
 const count = (o) => dirtyCount(state.players[o]);
 const round = () => Math.ceil(state.number / state.players.length);
 const pigNumber = (i) => l(`${i + 1} 号猪`, `Pig ${i + 1}`);
@@ -120,7 +158,9 @@ function renderTop() {
   $("nav").innerHTML =
     navButton("rules", "book", l("玩法", "Rules")) +
     navButton("language", "lang", l("EN", "中文"), "language") +
-    navButton("setup", "plus", l("新对局", "New game"), "primary");
+    (screen === "home"
+      ? ""
+      : navButton("back-home", "barn", room ? l("房间", "Room") : l("首页", "Home"), "primary"));
   $("nav").setAttribute("aria-label", l("游戏菜单", "Game menu"));
 }
 
@@ -151,7 +191,7 @@ function renderFarm(side, owner) {
         .join("")}</div>`
     : "";
   $(side + "-head").innerHTML =
-    `<div class="farm-title"><span class="farm-icon">${icon(side === "own" ? "barn" : "leaf")}</span><h2>${multi ? l("对手农场", "Rival farms") : fieldName(owner)}</h2>${side === "other" && state.mode === "ai" ? '<small class="ai-tag">AI</small>' : ""}</div>${multi ? tabs : `<div class="progress"><span class="pips">${player.pigs.map((_, i) => `<i class="${i < n ? "filled" : ""}"></i>`).join("")}</span><b>${n}/${player.pigs.length}</b><span>${l("脏猪", "muddy")}</span></div>`}`;
+    `<div class="farm-title"><span class="farm-icon">${icon(side === "own" ? "barn" : "leaf")}</span><h2>${multi ? l("对手农场", "Rival farms") : fieldName(owner)}</h2>${side === "other" && (state.mode === "ai" || room?.snapshot?.seats[owner]?.bot) ? `<small class="ai-tag">AI · ${levelName(l, room?.snapshot?.seats[owner]?.level || state.difficulty || "medium")}</small>` : ""}</div>${multi ? tabs : `<div class="progress"><span class="pips">${player.pigs.map((_, i) => `<i class="${i < n ? "filled" : ""}"></i>`).join("")}</span><b>${n}/${player.pigs.length}</b><span>${l("脏猪", "muddy")}</span></div>`}`;
   if (side === "other" && phase === "reveal" && aiAction) {
     const preview =
       aiAction.type === "exchange"
@@ -230,7 +270,8 @@ function renderHand() {
     player = state.players[viewer];
   const hideHand =
     modal === "pass" || (state.mode === "local" && (phase === "resolve" || state.turn !== viewer));
-  const isMyTurn = state.turn === viewer && state.winner === null && phase === "ready";
+  const isMyTurn =
+    !room?.busy && !room?.lost && state.turn === viewer && state.winner === null && phase === "ready";
   const caption = kind ? cardName(kind) : l("我的手牌", "My hand");
   $("hand-head").innerHTML =
     `<div class="hand-title">${icon("cards")}<h2>${caption}</h2></div><span class="hand-hint">${kind ? l("再点一次收起", "Tap again to put back") : l("点牌查看效果", "Tap a card to inspect")}</span>`;
@@ -250,7 +291,16 @@ function renderHand() {
   }
   const cmd = $("commands");
   const exchange = !hideHand && isMyTurn && canExchange(state);
+  const offlineSeat = room?.snapshot?.seats[state.turn];
+  const waitingForSeat = room && !room.lost && !offlineSeat?.online && state.winner === null;
   const hint =
+    (waitingForSeat
+      ? l(
+          `${seatName(state.turn)}已离线，等待重连。${room.host ? "可从「房间」选择 AI 代打。" : ""}`,
+          `${seatName(state.turn)} is offline. Waiting for reconnection.${room.host ? " Open Room for AI cover." : ""}`,
+        )
+      : "") ||
+    (room?.lost ? roomMessage(l, "lost") : room?.busy ? l("正在提交出牌…", "Sending your move…") : "") ||
     notice ||
     (kind
       ? targetPrompt(kind)
@@ -283,7 +333,7 @@ function aiPreview() {
   );
 }
 function pileTotals() {
-  return `<b>${state.deck.length}</b> ${l("抽牌", "deck")} <em>·</em> <b>${state.discard.length}</b> ${l("弃牌", "discard")}`;
+  return `<b>${state.deckCount ?? state.deck.length}</b> ${l("抽牌", "deck")} <em>·</em> <b>${state.discard.length}</b> ${l("弃牌", "discard")}`;
 }
 function renderSide() {
   const n = state.players[viewer].pigs.length;
@@ -296,14 +346,16 @@ function renderSide() {
           ? l("出牌结算", "Card played")
           : state.turn === viewer
             ? l("你的回合", "Your turn")
-            : l("对手回合", "Rival’s turn");
+            : room
+              ? l(`${seatName(state.turn)}的回合`, `${seatName(state.turn)}’s turn`)
+              : l("对手回合", "Rival’s turn");
   $("turn").innerHTML =
     `<div class="turn-kicker">${icon("sun")}<span>${l(`第 ${round()} 轮`, `Round ${round()}`)}</span></div><h2>${turnTitle}</h2><p>${l(`把自己的 ${n} 只猪都弄脏。`, `Get all ${n} of your pigs muddy.`)}</p><div class="turn-art" aria-hidden="true">${art("logo")}</div>`;
   $("mobile-ledger").innerHTML = icon("log") + pileTotals();
   $("mobile-ledger").setAttribute("aria-label", l("查看农场日志和牌堆", "View farm journal and piles"));
   const last = state.discard.at(-1);
   $("supply").innerHTML =
-    `<h2>${icon("pile")}${l("公共牌堆", "Card piles")}</h2><div class="pile-pair"><div class="pile"><div class="pile-img back">${art("back")}</div><strong>${state.deck.length}</strong><span>${l("抽牌堆", "Draw pile")}</span></div><div class="pile"><div class="pile-img ${last ? "face k-" + last : "empty"}">${last ? art(last) : icon("cards")}</div><strong>${state.discard.length}</strong><span>${l("弃牌堆", "Discards")}</span></div></div>`;
+    `<h2>${icon("pile")}${l("公共牌堆", "Card piles")}</h2><div class="pile-pair"><div class="pile"><div class="pile-img back">${art("back")}</div><strong>${state.deckCount ?? state.deck.length}</strong><span>${l("抽牌堆", "Draw pile")}</span></div><div class="pile"><div class="pile-img ${last ? "face k-" + last : "empty"}">${last ? art(last) : icon("cards")}</div><strong>${state.discard.length}</strong><span>${l("弃牌堆", "Discards")}</span></div></div>`;
   const events = state.history.slice(-3).reverse();
   const recent = $("mobile-recent");
   recent.hidden = false;
@@ -332,6 +384,35 @@ function eventIcon(e) {
 }
 function render() {
   renderTop();
+  const entry = $("entry"),
+    inGame = screen === "table";
+  entry.hidden = inGame;
+  document.querySelector(".workspace").hidden = !inGame;
+  document.querySelector("main").classList.toggle("entrance", !inGame);
+  if (!inGame) {
+    const localSave = read("match");
+    entry.setAttribute("aria-label", l("农场大厅", "Farm lobby"));
+    const message = connecting
+      ? roomMessage(l, "busy")
+      : room?.lost
+        ? roomMessage(l, "lost")
+        : entryMessage;
+    entry.className = screen === "lobby" ? "lobby-layout" : "home-layout";
+    entry.innerHTML =
+      screen === "lobby"
+        ? lobbyHTML({ l, room, message, qr })
+        : homeHTML({
+            l,
+            name: nickname,
+            resume: !!localSave?.players && localSave.winner === null,
+            restore: !!savedRoom(),
+            busy: connecting,
+            message,
+            offline: location.protocol === "file:",
+          });
+    renderModal();
+    return;
+  }
   renderFarm("other", opponent);
   renderFarm("own", viewer);
   renderHand();
@@ -349,12 +430,31 @@ function renderModal() {
     return;
   }
   const closeButton = (act, txt) => `${value(act, 'class="solid-button wide"')}${txt}</button>`;
-  if (modal === "setup") {
-    const option = (type, key, label, active, desc) =>
-      `${value(type, `data-option="${key}" class="option ${active ? "chosen" : ""}" aria-pressed="${active}"`)}<strong>${label}</strong><small>${desc}</small></button>`;
+  if (modal === "difficulty") {
     layer.innerHTML = dialog(
-      l("新对局", "New game"),
-      `<div class="setup-options">${option("mode", "ai", l("快速 1v1", "Quick duel"), setupMode === "ai", l("挑战榛果 AI", "Play Hazel AI"))}${option("mode", "local", l("同屏轮流玩", "Pass & play"), setupMode === "local", l("2–4 位玩家", "2–4 players"))}</div>${setupMode === "local" ? `<p>${l("玩家人数", "Number of players")}</p><div class="seat-options">${[2, 3, 4].map((n) => `${value("seats", `data-option="${n}" class="option ${n === setupSeats ? "chosen" : ""}" aria-pressed="${n === setupSeats}"`)}${n}</button>`).join("")}</div>` : ""}<p class="dialog-note">${l("开始后将替换当前对局。", "Starting a new game replaces this one.")}</p>${closeButton("start", l("发牌开局", "Deal cards"))}`,
+      levelContext === "quick" ? l("快速 1v1", "Quick duel") : l("添加 AI 对手", "Add an AI player"),
+      difficultyHTML(l),
+    );
+  } else if (modal === "join") {
+    layer.innerHTML = dialog(
+      l("加入房间", "Join a room"),
+      `<form id="join-form"><label class="field">${l("你的昵称", "Your name")}<input id="join-nick" maxlength="20" autocomplete="nickname" value="${escapeHTML(nickname)}" placeholder="${l("农场主", "Farmer")}"></label><label class="field">${l("六位房间号", "Six-digit room code")}<input id="room-input" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000" value="${escapeHTML(joinCode)}"></label><div class="entry-feedback" role="status">${connecting ? roomMessage(l, "busy") : escapeHTML(entryMessage)}</div><button type="submit" class="solid-button wide" ${connecting ? "disabled" : ""}>${l("进入房间", "Join room")}</button></form>`,
+    );
+  } else if (modal === "local") {
+    layer.innerHTML = dialog(
+      l("同屏轮流玩", "Pass & play"),
+      `<p>${l("选择人数，在同一台设备上交替查看手牌。", "Choose the number of players sharing this device.")}</p><div class="seat-options">${[2, 3, 4].map((n) => `${value("seats", `data-option="${n}" class="option ${n === setupSeats ? "chosen" : ""}" aria-pressed="${n === setupSeats}"`)}${n}</button>`).join("")}</div>${closeButton("start", l("发牌开局", "Deal cards"))}`,
+    );
+  } else if (modal === "room-menu") {
+    const v = room.snapshot;
+    layer.innerHTML = dialog(
+      l("房间", "Room") + " " + room.code,
+      `<ul class="room-roster">${v.seats.map((p, i) => `<li>${escapeHTML(p.name)} <small>${p.bot ? "AI · " + levelName(l, p.level) : p.online ? l("在线", "Online") : l("离线", "Offline")}</small>${room.host && !p.bot && !p.online && v.game?.winner === null ? value("cover", `data-seat="${i}" class="text-button"`) + l("AI 代打", "AI cover") + "</button>" : ""}</li>`).join("")}</ul>${room.host && v.game?.winner != null ? closeButton("rematch", l("回到等候室", "Back to waiting room")) : ""}${closeButton("leave-room", room.host ? l("关闭房间并返回首页", "Close room and go home") : l("离开房间", "Leave room"))}`,
+    );
+  } else if (modal === "invite-link") {
+    layer.innerHTML = dialog(
+      l("邀请链接", "Invite link"),
+      `<label class="field">${l("复制此链接发给朋友", "Copy this link for a friend")}<input id="invite-text" readonly value="${escapeHTML(roomInvite(room.code))}"></label>`,
     );
   } else if (modal === "rules") {
     layer.innerHTML = dialog(
@@ -414,7 +514,7 @@ function renderModal() {
   } else if (modal === "victory") {
     layer.innerHTML = dialog(
       l("农场大获全胜！", "A farmyard victory!"),
-      `<div class="win-art">${art("trophy")}</div><h3>${l(`${seatName(state.winner)}赢了！`, `${seatName(state.winner)} won!`)}</h3><p>${l(`${count(state.winner)} 只小猪全都滚进了泥里。`, `All ${count(state.winner)} pigs are muddy.`)}</p>${closeButton("setup", l("再开一局", "Play again"))}${value("close", 'class="text-button"')}${l("回看牌桌", "View final table")}</button>`,
+      `<div class="win-art">${art("trophy")}</div><h3>${l(`${seatName(state.winner)}赢了！`, `${seatName(state.winner)} won!`)}</h3><p>${l(`${count(state.winner)} 只小猪全都滚进了泥里。`, `All ${count(state.winner)} pigs are muddy.`)}</p>${room ? (room.host ? closeButton("rematch", l("再来一局", "Play again")) : closeButton("close", l("等房主再开一局", "Wait for host"))) : closeButton("back-home", l("返回首页", "Back to home"))}${value("close", 'class="text-button"')}${l("回看牌桌", "View final table")}</button>`,
       true,
       "center victory",
     );
@@ -430,10 +530,16 @@ function openModal(which) {
 }
 function closeModal() {
   if (modal === "pass") return;
+  if (modal === "join" && connecting) {
+    room?.close(false, false);
+    room = null;
+    connecting = false;
+  }
   modal = null;
   render();
   if (focusBefore?.isConnected) focusBefore.focus({ preventScroll: true });
   else document.querySelector('[data-act="rules"]')?.focus({ preventScroll: true });
+  if (screen !== "table") return;
   if (phase === "reveal" && aiAction) aiTimer = setTimeout(() => play(aiAction), 1500);
   else if (phase === "ready") scheduleAI();
   else if (phase === "resolve" && !transitionTimer) finishResolution();
@@ -466,6 +572,10 @@ function fly(source, target, kind) {
   motion.oncancel = () => tile.remove();
 }
 function play(action) {
+  if (room) {
+    room.play(action);
+    return;
+  }
   const actor = state.turn;
   const kind = state.players[actor].hand[action.slot];
   const from =
@@ -523,6 +633,7 @@ function finishResolution() {
 function scheduleAI() {
   clearTimeout(aiTimer);
   if (
+    screen !== "table" ||
     state.mode !== "ai" ||
     state.turn === viewer ||
     state.winner !== null ||
@@ -532,7 +643,7 @@ function scheduleAI() {
     return;
   aiTimer = setTimeout(() => {
     if (modal || phase !== "ready") return;
-    aiAction = chooseMove(state);
+    aiAction = chooseMove(state, Math.random, state.difficulty || "medium");
     phase = "reveal";
     render();
     announce(aiPreview());
@@ -546,7 +657,10 @@ function restart() {
   currentEvent = null;
   phase = "ready";
   mobileLogOpen = false;
+  screen = "table";
   state = newGame(setupMode === "ai" ? 2 : setupSeats, setupMode);
+  state.difficulty = soloLevel;
+  state.humanName = nickname.trim();
   viewer = 0;
   opponent = 1;
   selection = null;
@@ -555,10 +669,266 @@ function restart() {
   save();
   render();
 }
+function resetTurnUI() {
+  clearTimeout(aiTimer);
+  clearTimeout(transitionTimer);
+  transitionTimer = 0;
+  selection = null;
+  currentEvent = null;
+  aiAction = null;
+  phase = "ready";
+  notice = "";
+  mobileLogOpen = false;
+}
+function lobbyQR() {
+  if (qr || qrPending || !room?.snapshot || screen !== "lobby") return;
+  const live = room;
+  qrPending = true;
+  (window.qrcode ? Promise.resolve() : loadLibrary("qr.min.js"))
+    .then(() => {
+      if (room !== live) return;
+      const code = window.qrcode(0, "M");
+      code.addData(roomInvite(live.code));
+      code.make();
+      qr = code.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+      render();
+    })
+    .catch(() => {})
+    .finally(() => {
+      qrPending = false;
+    });
+}
+function syncRoom() {
+  if (!room?.snapshot) return;
+  connecting = false;
+  const v = room.snapshot;
+  if (!v.game) {
+    if (screen !== "lobby") {
+      resetTurnUI();
+      modal = null;
+    }
+    screen = "lobby";
+    seenMatch = null;
+    state = null;
+    render();
+    lobbyQR();
+    return;
+  }
+  const first = screen !== "table" || seenMatch !== v.match;
+  if (first) {
+    resetTurnUI();
+    viewer = v.me;
+    opponent = (viewer + 1) % v.seats.length;
+    modal = null;
+    screen = "table";
+    seenMatch = v.match;
+    seenEvent = v.event?.id ?? 0;
+  }
+  state = v.game;
+  if (first && state.winner !== null) modal = "victory";
+  if (!first && v.event && v.event.id !== seenEvent) {
+    seenEvent = v.event.id;
+    const event = v.event;
+    clearTimeout(transitionTimer);
+    phase = "resolve";
+    currentEvent = event;
+    selection = null;
+    notice = "";
+    if (event.actor !== viewer) opponent = event.actor;
+    else if (event.owner != null && event.owner !== viewer) opponent = event.owner;
+    const from =
+      event.actor === viewer
+        ? document.querySelector(".hand-head")
+        : document.querySelector(".other .farm-title");
+    const target =
+      event.owner != null
+        ? document.querySelector(`.pen[data-owner="${event.owner}"][data-index="${event.index}"]`)
+        : document.querySelector(".farms");
+    fly(from, target, event.shown[0]);
+    announce(describe(event));
+    render();
+    transitionTimer = setTimeout(finishResolution, reduced ? 520 : 1350);
+  } else render();
+}
+function roomNotice(key) {
+  if (["removed", "closed", "replaced"].includes(key)) {
+    goHome();
+    entryMessage = roomMessage(l, key);
+    render();
+    return;
+  }
+  entryMessage = roomMessage(l, key);
+  notice = entryMessage;
+  render();
+}
+async function enterRoom(host, restore = null) {
+  if (connecting || room?.snapshot) return;
+  if (location.protocol === "file:") {
+    location.href =
+      "https://jasonqwerty100987.github.io/muddy-pigs/" +
+      (!host && /^\d{6}$/.test(joinCode) ? "?room=" + joinCode : "");
+    return;
+  }
+  if (!host && !restore && !/^\d{6}$/.test(joinCode)) {
+    entryMessage = roomMessage(l, "code");
+    render();
+    $("room-input")?.focus();
+    return;
+  }
+  const name = (restore?.name || nickname.trim() || l("农场主", "Farmer")).slice(0, 20);
+  store("nickname", name);
+  nickname = name;
+  entryMessage = "";
+  connecting = true;
+  render();
+  const live = new FarmRoom(syncRoom, roomNotice);
+  room = live;
+  try {
+    await live.open({ host, name, code: host ? null : joinCode, restore });
+  } catch (e) {
+    if (room !== live) return;
+    live.close(false, false);
+    room = null;
+    connecting = false;
+    entryMessage = roomMessage(l, e.message);
+    render();
+  }
+}
+function goHome() {
+  if (room) room.close();
+  room = null;
+  connecting = false;
+  qr = "";
+  qrPending = false;
+  resetTurnUI();
+  state = null;
+  screen = "home";
+  modal = null;
+  entryMessage = "";
+  const u = new URL(location.href);
+  if (u.searchParams.has("room")) {
+    u.searchParams.delete("room");
+    history.replaceState(null, "", u);
+  }
+  render();
+}
+function resumeLocal() {
+  const saved = read("match");
+  if (!saved?.players || saved.mode === "online") return;
+  resetTurnUI();
+  state = saved;
+  viewer = state.mode === "ai" ? 0 : state.turn;
+  opponent = (viewer + 1) % state.players.length;
+  screen = "table";
+  modal = state.winner !== null ? "victory" : state.mode === "local" ? "pass" : null;
+  render();
+  scheduleAI();
+}
+async function copyInvite() {
+  const url = roomInvite(room.code);
+  try {
+    await navigator.clipboard.writeText(url);
+    entryMessage = roomMessage(l, "copied");
+    render();
+  } catch {
+    modal = "invite-link";
+    render();
+    $("invite-text")?.select();
+  }
+}
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "nick" || e.target.id === "join-nick") {
+    nickname = e.target.value.slice(0, 20);
+    store("nickname", nickname);
+  }
+  if (e.target.id === "room-input") {
+    joinCode = e.target.value.replace(/[^0-9]/g, "").slice(0, 6);
+    e.target.value = joinCode;
+  }
+});
+document.addEventListener("submit", (e) => {
+  if (e.target.id === "join-form") {
+    e.preventDefault();
+    enterRoom(false);
+  }
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const act = b.dataset.act;
+  if (act === "quick" || act === "add-bot") {
+    entryMessage = "";
+    levelContext = act === "quick" ? "quick" : "bot";
+    openModal("difficulty");
+    return;
+  }
+  if (act === "level") {
+    const level = b.dataset.level;
+    if (!levels.includes(level)) return;
+    if (levelContext === "bot") {
+      modal = null;
+      room.addBot(level);
+    } else {
+      soloLevel = level;
+      setupMode = "ai";
+      restart();
+    }
+    return;
+  }
+  if (act === "local") {
+    setupMode = "local";
+    openModal("local");
+    return;
+  }
+  if (act === "resume") {
+    resumeLocal();
+    return;
+  }
+  if (act === "host") {
+    enterRoom(true);
+    return;
+  }
+  if (act === "join-screen") {
+    entryMessage = "";
+    openModal("join");
+    $("room-input")?.focus();
+    return;
+  }
+  if (act === "recover") {
+    const r = savedRoom();
+    if (r) enterRoom(r.host, r);
+    return;
+  }
+  if (act === "copy-invite") {
+    copyInvite();
+    return;
+  }
+  if (act === "remove-seat") {
+    room.remove(room.snapshot.seats[Number(b.dataset.seat)].id);
+    return;
+  }
+  if (act === "cover") {
+    room.cover(Number(b.dataset.seat));
+    return;
+  }
+  if (act === "deal") {
+    room.deal();
+    return;
+  }
+  if (act === "rematch") {
+    room.lobby();
+    return;
+  }
+  if (act === "back-home") {
+    if (room) openModal("room-menu");
+    else goHome();
+    return;
+  }
+  if (act === "leave-room") {
+    goHome();
+    return;
+  }
   if (act === "recent") {
     mobileLogOpen = !mobileLogOpen;
     renderSide();
@@ -579,12 +949,6 @@ document.addEventListener("click", (e) => {
   }
   if (act === "close") {
     closeModal();
-    return;
-  }
-  if (act === "setup") {
-    setupMode = state.mode;
-    setupSeats = state.players.length;
-    openModal("setup");
     return;
   }
   if (act === "rules" || act === "history") {
@@ -671,7 +1035,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Tab" && modal) {
-    const buttons = [...$("overlay").querySelectorAll("button:not(:disabled), a[href]")];
+    const buttons = [
+      ...$("overlay").querySelectorAll("button:not(:disabled), input:not(:disabled), a[href]"),
+    ];
     if (!buttons.length) return;
     const index = buttons.indexOf(document.activeElement);
     if (index < 0 || (!e.shiftKey && index === buttons.length - 1) || (e.shiftKey && index === 0)) {
@@ -687,4 +1053,15 @@ systemMotion.addEventListener("change", (e) => {
   }
 });
 render();
-scheduleAI();
+const previousRoom = savedRoom();
+if (previousRoom && (!joinCode || previousRoom.code === joinCode))
+  enterRoom(previousRoom.host, previousRoom);
+
+window.addEventListener("pagehide", () => {
+  if (!room || room.closed) return;
+  if (!room.host && room.conn?.open) room.conn.send({ type: "away" });
+  room.close(false, false);
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted && room?.closed) location.reload();
+});

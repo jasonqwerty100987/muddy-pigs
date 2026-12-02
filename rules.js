@@ -20,7 +20,11 @@ function draw(state, player, count, random) {
 }
 
 export function newGame(seats = 2, mode = "ai", random = Math.random) {
-  if (![2, 3, 4].includes(seats) || !["ai", "local"].includes(mode) || (mode === "ai" && seats !== 2))
+  if (
+    ![2, 3, 4].includes(seats) ||
+    !["ai", "local", "online"].includes(mode) ||
+    (mode === "ai" && seats !== 2)
+  )
     throw Error("Invalid table");
   const deck = shuffle(
     Object.entries(copies).flatMap(([card, n]) => Array(n).fill(card)),
@@ -155,7 +159,7 @@ export function applyAction(state, action, random = Math.random) {
   return { ...entry, before, indices };
 }
 
-export function chooseMove(state, random = Math.random) {
+export function chooseMove(state, random = Math.random, level = "medium") {
   if (state.winner !== null) return null;
   if (canExchange(state)) return { type: "exchange" };
   const actor = state.turn;
@@ -198,10 +202,25 @@ export function chooseMove(state, random = Math.random) {
           score = Math.max(...losses.filter((_, i) => i !== actor)) * 5 - losses[actor] * 6;
           break;
       }
+      if (level === "hard") {
+        const rivals = state.players.filter((_, i) => i !== actor);
+        if (kind === "rain") {
+          score +=
+            rivals.filter(
+              (r) => dirtyCount(r) === r.pigs.length - 1 && r.pigs.some((p) => p.dirty && !p.barn),
+            ).length * 7;
+          score -= losses[actor] * 2;
+        } else if (kind === "scrub" && dirtyCount(farm) === farm.pigs.length - 1) score += 6;
+        else if (kind === "mud" && pig.barn && own.hand.includes("door")) score += 3;
+        else if (kind === "door" && pig.rod) score += 4;
+      }
       choices.push({ action: { type: "play", slot, owner, index }, score });
     }
   });
   return choices
-    .map((choice) => ({ ...choice, score: choice.score + random() * 1.3 }))
+    .map((choice) => ({
+      ...choice,
+      score: choice.score + random() * (level === "normal" ? 10 : level === "hard" ? 0.45 : 1.3),
+    }))
     .sort((a, b) => b.score - a.score)[0].action;
 }
