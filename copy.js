@@ -1,4 +1,14 @@
 export const cards = {
+  extraMud: [
+    ["额外泥巴","Extra Mud"],
+    ["遇到大雨或对手刷洗时，保住自己一只受影响的脏猪，立即补一张。","Save one of your muddy pigs from rain or a rival brush, then draw one."],
+    ["防御","Defense"],
+  ],
+  lipstick: [
+    ["口红","Lipstick"],
+    ["对手让你的漂亮猪逃走时，保住它的装扮，立即补一张。","When a rival plays Runaway on your pretty pig, keep its outfit and draw one."],
+    ["防御","Defense"],
+  ],
   pretty: [
     ["漂亮猪","Pretty Pig"],
     ["打扮任一只未钉门的小猪。撑伞挡雨，保留下层猪面。","Dress up any unboarded pig. Its parasol keeps the face underneath safe."],
@@ -54,6 +64,7 @@ export const cards = {
   ],
 };
 export const issues = {
+  responseOnly:["这是防御牌。小猪受到对应攻击时，会提示你使用。","This is a defense. You’ll be prompted when a matching attack threatens your pig."],
   alreadyPretty:["这只猪已经打扮好了。","This pig is already dressed up."],
   prettyDoor:["漂亮猪的猪舍不能钉门。","A pretty pig’s barn cannot be boarded up."],
   needPretty:["逃走只能用在漂亮猪身上。","Choose a pig wearing an outfit."],

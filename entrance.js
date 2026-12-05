@@ -1,3 +1,4 @@
+import { gameMode, isDeluxe } from "./rules.js";
 import { art } from "./art.js";
 import { icon } from "./copy.js";
 import { levels } from "./room.js";
@@ -63,14 +64,21 @@ export function homeHTML({ l, name, resume, restore, busy, message, offline }) {
  <div class="entry-feedback" role="status">${escapeHTML(message)}</div></section>`;
 }
 export function editionName(l, edition) {
-  return {classic:l("经典","Classic"),beauty:l("小猪选美","Pretty Pigs"),tournament:l("选美锦标赛","Tournament")}[edition || "classic"];
+  const mode = {classic:l("经典","Classic"),beauty:l("小猪选美","Pretty Pigs"),tournament:l("选美锦标赛","Tournament")}[gameMode(edition)];
+  return isDeluxe(edition) ? l("豪华版 · ", "Deluxe · ") + mode : mode;
 }
 export function editionPicker(l, edition, editable = true) {
   if (!editable) return `<p>${l("本房玩法","Room rules")} · <b>${editionName(l,edition)}</b></p>`;
-  const hint = edition === "classic" ? l("把自己的猪全部弄脏即可获胜。","Make your whole herd muddy to win.") :
-    edition === "beauty" ? l("每人三只猪。全脏或全漂亮，先达成者获胜。","Three pigs each. Win with an all-muddy or all-pretty herd.") :
-    l("跨局收集奖杯和泥桶，任一叠发完后比总分。","Collect trophies and buckets across rounds. Score when one stack runs out.");
-  return `<fieldset class="edition-picker"><legend>${l("玩法","Game rules")}</legend><div>${["classic","beauty","tournament"].map(e=>button("edition",editionName(l,e),e === edition ? "chosen" : "",`data-edition="${e}" aria-pressed="${e === edition}"`)).join("")}</div><small>${hint}</small></fieldset>`;
+  const mode = gameMode(edition), deluxe = isDeluxe(edition);
+  const version = (m, total) => total ? {classic:"totalClassic",beauty:"totalBeauty",tournament:"totalTournament"}[m] : m;
+  const option = (key, name, active, attr = "edition") => button("edition",name,active ? "chosen" : "",`data-${attr}="${key}" aria-pressed="${active}"`);
+  const modes = ["classic","beauty","tournament"].map(m => option(version(m,deluxe),editionName(l,m),m === mode));
+  const hint = mode === "classic" ? l("把自己的猪全部弄脏即可获胜。","Make your whole herd muddy to win.") :
+    mode === "beauty" ? l("每人三只猪，全脏或全漂亮即获胜。","Win with three muddy pigs or three pretty pigs.") :
+    l("收集奖杯和泥桶，任一叠发完就比总分。","Collect trophies and buckets. Score when either stack runs out.");
+  const boxHint = deluxe ? (mode === "classic" ? l("额外泥巴可防雨或刷洗。","Extra Mud can block rain or a brush.") :
+    l("额外泥巴防雨或刷洗，口红防逃走。","Extra Mud blocks rain or a brush. Lipstick blocks Runaway.")) : "";
+  return `<fieldset class="edition-picker"><legend>${l("牌组","Edition")}</legend><div>${option(version(mode,false),l("原版","Original"),!deluxe,"box")}${option(version(mode,true),l("豪华组合包","Deluxe / Total"),deluxe,"box")}</div></fieldset><fieldset class="edition-picker"><legend>${l("玩法","Game rules")}</legend><div>${modes.join("")}</div><small>${hint} ${boxHint}</small></fieldset>`;
 }
 export function difficultyHTML(l) {
   const descriptions = {

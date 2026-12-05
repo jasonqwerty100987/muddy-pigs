@@ -1,6 +1,6 @@
 import {
   newGame,
-  dirtyCount, prettyCount, nextRound, editions,
+  dirtyCount, prettyCount, nextRound, editions, actingSeat, gameMode, isDeluxe, defenseTargets, playableHandSize,
   targetIssue,
   targets,
   canExchange,
@@ -112,9 +112,9 @@ const canAct = () =>
   phase === "ready" &&
   !modal &&
   state.winner === null &&
-  state.turn === viewer;
+  actingSeat(state) === viewer;
 const count = (o) => dirtyCount(state.players[o]);
-const expansion = () => ["beauty","tournament"].includes(state?.edition);
+const expansion = () => gameMode(state?.edition) !== "classic";
 const goal = () => expansion() ? l("让自己的三只猪全脏或全漂亮。","Get three muddy pigs or three pretty pigs.") :
   l(`把自己的 ${state.players[viewer].pigs.length} 只猪都弄脏。`,`Get all ${state.players[viewer].pigs.length} of your pigs muddy.`);
 const prettyStatus = pig => pig.pretty ? l("漂亮", "Pretty") : pig.dirty ? l("脏", "Mud") : l("净", "Clean");
@@ -129,6 +129,14 @@ const announce = (message) => {
   $("announcement").textContent = message;
 };
 function describe(e) {
+  if (e.kind === "incoming") {
+    const target = e.owner == null ? "" : l(` · ${seatName(e.owner)}的${pigNumber(e.index)}`, ` · ${seatName(e.owner)} / ${pigNumber(e.index)}`);
+    return l(`${seatName(e.actor)}打出${cardName(e.shown[0])}，等待防御`, `${seatName(e.actor)} played ${cardName(e.shown[0])}. Awaiting defense`) + target;
+  }
+  if (e.kind === "pass") return l(`${seatName(e.actor)}放弃防御。`, `${seatName(e.actor)} passed on defense.`);
+  if (e.kind === "extraMud" || e.kind === "lipstick") return l(`${seatName(e.actor)}用${cardName(e.kind)}保住${pigNumber(e.index)}，补一张牌。`, `${seatName(e.actor)} saved ${pigNumber(e.index)} with ${cardName(e.kind)} and drew one.`);
+  if (e.owner != null && e.saved?.[e.owner]?.includes(e.index)) return l(`${seatName(e.owner)}的${pigNumber(e.index)}挡住了${cardName(e.kind)}。`, `${seatName(e.owner)}’s ${pigNumber(e.index)} blocked ${cardName(e.kind)}.`);
+
   if (e.kind === "bird") return l(`${seatName(e.actor)} 打出幸运小鸟${e.shown.length > 1 ? "，多余的小鸟已弃掉" : "，继续处理手牌"}`,`${seatName(e.actor)} played Lucky Bird${e.shown.length > 1 ? " and discarded extra birds" : " to play on"}.`);
   if (e.kind === "win" && state.winKind === "pretty") return l(`${seatName(e.actor)}的猪全都打扮好了，获胜！`,`${seatName(e.actor)} won with three pretty pigs!`);
   if (e.kind === "win")
@@ -175,6 +183,7 @@ function targetOutcome(kind, pig, owner) {
   const farm = state.players[owner];
   if ((kind === "pretty" && prettyCount(farm) + 1 === farm.pigs.length) ||
       (kind === "escape" && pig.dirty && dirtyCount(farm) + 1 === farm.pigs.length)) {
+    if (kind === "escape" && isDeluxe(state.edition) && owner !== viewer) return l("未防御则对手赢","Rival wins if unblocked");
     return owner === viewer ? l("我方获胜","You win") : l("对手获胜","Rival wins");
   }
   const labels = {
@@ -262,6 +271,7 @@ function renderFarm(side, owner) {
 }
 
 function targetPrompt(kind) {
+  if (kind === "extraMud" || kind === "lipstick") return translated(issues.responseOnly);
   if (kind === "bird") return l("打出小鸟后，可继续出剩下的手牌，最后一起补牌。","Play the bird, use or discard the remaining cards, then refill.");
   if (["pretty","escape"].includes(kind) && targets(state,kind).length) return l("可选自己或对手的猪。点发亮的目标出牌。","Tap a highlighted pig on either farm.");
   if (kind === "rain") {
@@ -286,20 +296,20 @@ function renderHand() {
   const kind = currentCard(),
     player = state.players[viewer];
   const hideHand =
-    modal === "pass" || (state.mode === "local" && (phase === "resolve" || state.turn !== viewer));
+    modal === "pass" || (state.mode === "local" && (phase === "resolve" || actingSeat(state) !== viewer));
   const isMyTurn =
-    !room?.busy && !room?.lost && state.turn === viewer && state.winner === null && phase === "ready";
+    !room?.busy && !room?.lost && actingSeat(state) === viewer && state.winner === null && phase === "ready";
   const caption = kind ? cardName(kind) : l("我的手牌", "My hand");
   $("hand-head").innerHTML =
     `<div class="hand-title">${icon("cards")}<h2>${caption}</h2></div><span class="hand-hint">${kind ? l("再点一次收起", "Tap again to put back") : l("点牌查看效果", "Tap a card to inspect")}</span>`;
-  const handKey = JSON.stringify([lang, hideHand, isMyTurn, hideHand ? [] : player.hand]);
+  const handKey = JSON.stringify([lang, hideHand, isMyTurn, state.birdDrawn, hideHand ? [] : player.hand]);
   if ($("hand").dataset.key !== handKey) {
     $("hand").dataset.key = handKey;
     $("hand").innerHTML = hideHand
       ? Array(3)
           .fill(`<div class="hidden-card">${art("back")}</div>`)
           .join("")
-      : player.hand.map((k, i) => actionCard(k, i, isMyTurn)).join("");
+      : player.hand.map((k, i) => actionCard(k, i, isMyTurn && (!state.birdDrawn || i < playableHandSize(state)))).join("");
   }
   for (const button of $("hand").querySelectorAll("[data-slot]")) {
     const selected = Number(button.dataset.slot) === selection;
@@ -307,18 +317,22 @@ function renderHand() {
     button.setAttribute("aria-pressed", String(selected));
   }
   const cmd = $("commands");
+  if (state.pending && !hideHand && phase === "ready" && !room?.lost && (!room || room.snapshot.seats[actingSeat(state)]?.online)) {
+    cmd.innerHTML = `<span class="action-hint" role="status">${l(`等待${seatName(actingSeat(state))}回应${cardName(state.pending.card)}。`, `Waiting for ${seatName(actingSeat(state))} to respond to ${cardName(state.pending.card)}.`)}</span>`;
+    return;
+  }
   if (state.winner !== null) {
     cmd.innerHTML = value("show-result", 'class="solid-button"') + l("查看本局结果","View result") + "</button>";
     return;
   }
   const exchange = !hideHand && isMyTurn && canExchange(state);
-  const offlineSeat = room?.snapshot?.seats[state.turn];
+  const offlineSeat = room?.snapshot?.seats[actingSeat(state)];
   const waitingForSeat = room && !room.lost && !offlineSeat?.online && state.winner === null;
   const hint =
     (waitingForSeat
       ? l(
-          `${seatName(state.turn)}已离线，等待重连。${room.host ? "可从「房间」选择 AI 代打。" : ""}`,
-          `${seatName(state.turn)} is offline. Waiting for reconnection.${room.host ? " Open Room for AI cover." : ""}`,
+          `${seatName(actingSeat(state))}已离线，等待重连。${room.host ? "可从「房间」选择 AI 代打。" : ""}`,
+          `${seatName(actingSeat(state))} is offline. Waiting for reconnection.${room.host ? " Open Room for AI cover." : ""}`,
         )
       : "") ||
     (room?.lost ? roomMessage(l, "lost") : room?.busy ? l("正在提交出牌…", "Sending your move…") : "") ||
@@ -371,10 +385,11 @@ function renderSide() {
         ? l("对手亮牌", "Hazel reveals")
         : phase === "resolve"
           ? l("出牌结算", "Card played")
-          : state.turn === viewer
+           : state.pending ? l("等待防御", "Awaiting defense")
+          : actingSeat(state) === viewer
             ? l("你的回合", "Your turn")
             : room
-              ? l(`${seatName(state.turn)}的回合`, `${seatName(state.turn)}’s turn`)
+              ? l(`${seatName(actingSeat(state))}的回合`, `${seatName(actingSeat(state))}’s turn`)
               : l("对手回合", "Rival’s turn");
   $("turn").innerHTML =
     `<div class="turn-kicker">${icon("sun")}<span>${state.series ? l(`锦标赛 · 第 ${state.series.round} 局`,`Tournament · Round ${state.series.round}`) : editionName(l,state.edition) + " · " + l(`第 ${round()} 轮`, `Round ${round()}`)}</span></div><h2>${turnTitle}</h2><p>${goal()}</p><div class="turn-art" aria-hidden="true">${art("logo")}</div>`;
@@ -410,6 +425,9 @@ function eventIcon(e) {
   );
 }
 function render() {
+  const respond = screen === "table" && state?.pending && actingSeat(state) === viewer && phase === "ready" && !room?.busy && !room?.lost;
+  if (modal === "defense" && !respond) modal = null;
+  if (!modal && respond) modal = "defense";
   renderTop();
   const entry = $("entry"),
     inGame = screen === "table";
@@ -484,23 +502,31 @@ function renderModal() {
       `<label class="field">${l("复制此链接发给朋友", "Copy this link for a friend")}<input id="invite-text" readonly value="${escapeHTML(roomInvite(room.code))}"></label>`,
     );
   } else if (modal === "rules") {
+    const tableRules = screen === "table" ? state.edition || "classic" : room?.snapshot?.edition;
+    const overview = !tableRules;
+    const section = (title, paragraphs) => `<h3>${title}</h3>${paragraphs.map(text => `<p>${text}</p>`).join("")}`;
+    const showBeauty = overview || gameMode(tableRules) !== "classic";
+    const guide = [];
+    if (showBeauty) guide.push(section(l("小猪选美","Pretty Pigs"), [
+      l("每人三只猪。自己的猪全脏或全漂亮立即获胜，两种不能混算。","Each player has three pigs. Win as soon as all three are muddy or all three are pretty."),
+      l("漂亮猪可盖在自己或对手的净猪、脏猪上。钉门挡装扮，已经装扮的猪也不能再钉门。屋顶和避雷针本身都挡不住装扮。","Dress up a clean or muddy pig on either farm. A boarded door stops an outfit, and an outfitted pig’s barn cannot be boarded. A roof or rod alone does not stop an outfit."),
+      l("漂亮猪不受泥巴、大雨和刷洗影响。只有逃走可以移走装扮，露出之前的猪面。用逃走时，先看它下面是脏猪还是净猪。","Mud, rain and brushes leave an outfit in place. Runaway removes it and reveals the original face. Check which face is underneath before playing."),
+      translated(cards.bird[1]),
+    ]));
+    if (overview || isDeluxe(tableRules)) {
+      const defense = [translated(cards.extraMud[1])];
+      if (showBeauty) defense.push(translated(cards.lipstick[1]));
+      defense.push(l("你可以保留防御牌。受到对应攻击时才提示使用，每张保护一只猪。","You may keep a defense in hand. When the matching attack lands, you can spend one defense per pig."));
+      guide.push(section(l("豪华组合包 · 防御","Deluxe · Defense"),defense));
+    }
+    if (overview || gameMode(tableRules) === "tournament") guide.push(section(l("选美锦标赛","Tournament"), [
+      l("全漂亮拿奖杯，全脏拿泥桶。每叠依次值 1、2、3 分，发完一叠就比总分。并列领先者再打一局。","Win a trophy for pretty pigs or a bucket for muddy pigs. Each stack awards 1, 2 and 3 points in order. When either runs out, compare totals. Tied leaders play a decider."),
+    ]));
+    const labels = [["目标","Goal"],["出牌","Play a card"],["补牌与换牌","Draw & exchange"],["保护","Protection"]];
+    const basicRules = ruleText.map((rule,i) => i === 0 && !overview && showBeauty ? "" : `<li><strong>${translated(labels[i])}</strong>${translated(rule)}</li>`).join("");
     layer.innerHTML = dialog(
-      l("游戏玩法", "How to play"),
-      `<h3>${l("小猪选美","Pretty Pigs")}</h3><p>${l("每人三只猪，全脏或全漂亮立即获胜。漂亮猪能盖在任何一方的干净猪或脏猪上，钉门的猪除外。撑伞的猪不怕雨、泥巴和刷洗，也不能钉门。","Each player has three pigs. Win with three muddy or three pretty pigs. Dress up any unboarded pig on either farm. Its parasol protects it from rain, mud and brushes. Its barn cannot be boarded.")}</p><p>${l("逃走会移除装扮，露出原来的猪面。幸运小鸟让你依次打出或弃掉其余手牌，最后补三张；多余的小鸟直接弃掉。","Runaway reveals the pig’s original face. Lucky Bird lets you play or discard the rest of your hand in order, then draw three. Extra birds are discarded.")}</p><p>${l("锦标赛里，全漂亮拿奖杯，全脏拿泥桶。两叠各值 1、2、3 分；一叠发完就比总分，并列领先者再打一局。","In tournaments, a pretty win earns a trophy and a muddy win earns a bucket. Each stack awards 1, 2 and 3 points. Once either runs out, the highest score wins. Tied leaders play a decider.")}</p><h3>${l("经典规则","Classic rules")}</h3><ol class="rule-list">${ruleText
-        .map(
-          (s, i) =>
-            `<li><strong>${translated(
-              [
-                ["目标", "Goal"],
-                ["出牌", "Play a card"],
-                ["补牌与换牌", "Draw & exchange"],
-                ["保护", "Protection"],
-              ][i],
-            )}</strong>${translated(s)}</li>`,
-        )
-        .join(
-          "",
-        )}</ol>${value("motion", `class="motion" aria-pressed="${reduced}"`)}${icon("settings")}${l("减少动态效果", "Reduced motion")}<b>${reduced ? l("开", "On") : l("关", "Off")}</b></button><p class="credits">Frank Bebenroth · Drecksau · KOSMOS<br><a href="https://www.brettspielversand.de/mediafiles/spieleanleitungen/kosmos/03-0113_drecksau_anleitung.pdf" target="_blank" rel="noopener noreferrer">${l("原版说明书（德文）", "Original rules (German)")}</a> · <a href="https://schweinsworld.de/downloads1/13006-Drecksau-sauschoen-spielanleitung.pdf" target="_blank" rel="noopener noreferrer">${l("选美扩展说明","Expansion rules")}</a></p>`,
+      overview ? l("游戏玩法", "How to play") : editionName(l,tableRules),
+      `${guide.join("")}<h3>${l("基础牌与回合","Base cards and turns")}</h3><ol class="rule-list">${basicRules}</ol>${value("motion", `class="motion" aria-pressed="${reduced}"`)}${icon("settings")}${l("减少动态效果", "Reduced motion")}<b>${reduced ? l("开", "On") : l("关", "Off")}</b></button><p class="credits">Frank Bebenroth · Drecksau · KOSMOS<br><a href="https://www.ggnf.de/spielanleitungen/drecksau/drecksau.pdf" target="_blank" rel="noopener noreferrer">${l("原版说明书（德文）", "Original rules (German)")}</a> · <a href="https://schweinsworld.de/downloads1/13006-Drecksau-sauschoen-spielanleitung.pdf" target="_blank" rel="noopener noreferrer">${l("选美扩展说明","Expansion rules")}</a> · <a href="https://www.brettspielversand.de/mediafiles/spieleanleitungen/kosmos/03-0493_DrecksauTotal_Anleitung.pdf" target="_blank" rel="noopener noreferrer">${l("豪华版说明书","Deluxe rules")}</a></p>`,
     );
   } else if (modal === "history") {
     layer.innerHTML = dialog(
@@ -531,10 +557,26 @@ function renderModal() {
         .join("")}</ul>`,
     );
     drawPigPortrait(layer.querySelector(".pig-portrait"), pig.dirty, index, owner === viewer, pig.pretty);
+  } else if (modal === "defense") {
+    const attack = state.pending.card, counter = attack === "escape" ? "lipstick" : "extraMud";
+    const targets = defenseTargets(state);
+    const intent = attack === "rain" ? l("大雨将洗净你露天的脏猪。每张额外泥巴能保住一只。","Rain will wash your unsheltered muddy pigs. Each Extra Mud saves one.") :
+      attack === "escape" ? l("对手打出了逃走。使用口红，这只漂亮猪就能留下装扮。","A rival played Runaway. Use Lipstick to keep this pig’s outfit.") :
+      l("对手派了农夫来刷洗。使用额外泥巴，这只猪就能保持脏兮兮。","A rival sent the farmer to scrub. Use Extra Mud to keep this pig muddy.");
+    let reveal = "";
+    if (attack === "escape") {
+      const pig = state.players[viewer].pigs[state.pending.index];
+      reveal = pig.dirty && count(viewer) + 1 === state.players[viewer].pigs.length ?
+        l("放弃防御会露出你的最后一只脏猪，你立即获胜。","Passing reveals your last muddy pig and wins the round.") :
+        pig.dirty ? l("放弃防御会露出一只脏猪。","Passing reveals a muddy pig.") :
+          l("放弃防御会露出一只干净猪。","Passing reveals a clean pig.");
+    }
+    layer.innerHTML = dialog(l("要保护小猪吗？","Protect your pig?"), `<p>${seatName(state.turn)} · ${cardName(attack)}</p><p>${intent}</p>${reveal ? `<p><strong>${reveal}</strong></p>` : ""}<div class="defense-options">${targets.map(i => value("defend", `class="solid-button" data-index="${i}"`) + l(`${cardName(counter)} · 保护${pigNumber(i)}`, `${cardName(counter)} · Save ${pigNumber(i)}`) + "</button>").join("")}${value("pass-defense",'class="text-button"')}${l("保留手牌，放弃本次防御","Keep my card and pass")}</button></div><small>${l("打出防御牌后，立刻补一张。","Playing a defense lets you draw one immediately.")}</small>`,false);
+    layer.querySelector("button")?.focus({preventScroll:true});
   } else if (modal === "pass") {
     layer.innerHTML = dialog(
       l("轮到下一位农场主", "Pass the device"),
-      `<div class="pass-art">${art("back")}</div><h3>${fieldName(state.turn)}</h3><p>${l("请将设备交给这位玩家，再查看手牌。", "Hand the device to this player before revealing the cards.")}</p>${closeButton("ready", l("我已接手，查看手牌", "Ready · reveal my cards"))}`,
+      `<div class="pass-art">${art("back")}</div><h3>${fieldName(actingSeat(state))}</h3><p>${l("请将设备交给这位玩家，再查看手牌。", "Hand the device to this player before revealing the cards.")}</p>${closeButton("ready", l("我已接手，查看手牌", "Ready · reveal my cards"))}`,
       false,
       "center",
     );
@@ -562,7 +604,7 @@ function openModal(which) {
   $("overlay").querySelector("button")?.focus({ preventScroll: true });
 }
 function closeModal() {
-  if (modal === "pass") return;
+  if (modal === "pass" || modal === "defense") return;
   if (modal === "join" && connecting) {
     room?.close(false, false);
     room = null;
@@ -609,7 +651,7 @@ function play(action) {
     room.play(action);
     return;
   }
-  const actor = state.turn;
+  const actor = actingSeat(state);
   const kind = state.players[actor].hand[action.slot];
   const from =
     actor === viewer
@@ -654,9 +696,9 @@ function finishResolution() {
   } else {
     phase = "ready";
     currentEvent = null;
-    if (state.mode === "local" && viewer !== state.turn) {
+    if (state.mode === "local" && viewer !== actingSeat(state)) {
       modal = "pass";
-      viewer = state.turn;
+      viewer = actingSeat(state);
       opponent = (viewer + 1) % state.players.length;
     }
     render();
@@ -668,7 +710,7 @@ function scheduleAI() {
   if (
     screen !== "table" ||
     state.mode !== "ai" ||
-    state.turn === viewer ||
+    actingSeat(state) === viewer ||
     state.winner !== null ||
     phase !== "ready" ||
     modal
@@ -677,6 +719,7 @@ function scheduleAI() {
   aiTimer = setTimeout(() => {
     if (modal || phase !== "ready") return;
     aiAction = chooseMove(state, Math.random, state.difficulty || "medium");
+    if (state.pending) { play(aiAction); return; }
     phase = "reveal";
     render();
     announce(aiPreview());
@@ -850,7 +893,7 @@ function resumeLocal() {
   if (!saved?.players || saved.mode === "online") return;
   resetTurnUI();
   state = saved;
-  viewer = state.mode === "ai" ? 0 : state.turn;
+  viewer = state.mode === "ai" ? 0 : actingSeat(state);
   opponent = (viewer + 1) % state.players.length;
   screen = "table";
   modal = state.winner !== null ? "victory" : state.mode === "local" ? "pass" : null;
@@ -896,9 +939,17 @@ document.addEventListener("click", (e) => {
     openModal("difficulty");
     return;
   }
-  if (act === "edition" && editions.includes(b.dataset.edition)) {
-    if (screen === "lobby") { room?.setEdition(b.dataset.edition); return; }
-    edition = b.dataset.edition; store("edition",edition); renderModal(); return;
+  if ((act === "defend" || act === "pass-defense") && modal === "defense" && state.pending && actingSeat(state) === viewer) {
+    const counter = state.pending.card === "escape" ? "lipstick" : "extraMud";
+    const move = act === "defend" ? {type:"defend", slot:state.players[viewer].hand.indexOf(counter), index:Number(b.dataset.index)} : {type:"pass"};
+    modal = null;
+    play(move);
+    return;
+  }
+  const chosenEdition = b.dataset.edition || b.dataset.box;
+  if (act === "edition" && editions.includes(chosenEdition)) {
+    if (screen === "lobby") { room?.setEdition(chosenEdition); return; }
+    edition = chosenEdition; store("edition",edition); renderModal(); return;
   }
   if (act === "level") {
     const level = b.dataset.level;
@@ -959,7 +1010,7 @@ document.addEventListener("click", (e) => {
     const next = nextRound(state);
     if (!next) return;
     resetTurnUI(); state = next;
-    viewer = state.mode === "ai" ? 0 : state.turn;
+    viewer = state.mode === "ai" ? 0 : actingSeat(state);
     opponent = (viewer + 1) % state.players.length;
     modal = state.mode === "local" ? "pass" : null;
     save(); render(); scheduleAI(); return;

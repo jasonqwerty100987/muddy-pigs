@@ -1,4 +1,4 @@
-import { newGame, applyAction, chooseMove, nextRound, editions } from "./rules.js";
+import { newGame, applyAction, chooseMove, nextRound, editions, actingSeat } from "./rules.js";
 
 const storeKey = "muddy-pigs:room-v1";
 const namespace = "muddy-pigs-farm-v1-";
@@ -59,13 +59,14 @@ export function publicView(room, id, online) {
 }
 export function acceptMove(room, id, rev, move) {
   const g = room.game;
-  if (!g || room.rev !== rev || room.seats[g.turn]?.id !== id || !move || typeof move !== "object")
+  if (!g || room.rev !== rev || room.seats[actingSeat(g)]?.id !== id || !move || typeof move !== "object")
     return false;
   const action = { type: move.type, slot: move.slot };
   if (action.type === "play" && !["rain","bird"].includes(g.players[g.turn].hand[action.slot])) {
     action.owner = move.owner;
     action.index = move.index;
   }
+  if (action.type === "defend") action.index = move.index;
   const event = applyAction(g, action);
   if (!event) return false;
   room.event = event;
@@ -367,7 +368,7 @@ export class FarmRoom {
     for (const [id, c] of this.links) this.send(c, id);
     this.update();
     const g = this.room.game,
-      seat = g && this.room.seats[g.turn];
+      seat = g && this.room.seats[actingSeat(g)];
     if (!g || g.winner !== null || !seat.bot) {
       clearTimeout(this.botTimer);
       this.botRev = null;

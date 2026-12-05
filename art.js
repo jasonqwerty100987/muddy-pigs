@@ -362,6 +362,18 @@ illustrations.bird = oval(79,53,60,36,"#dfebc7") +
   path("m115 36 13 5-13 5Z","#d9a546","#695c3d",1.4) + oval(106,35,2.5,2.5,ink) +
   line("M81 73v7m10-8v7m23-35q14 8 14 17","#836741",2) +
   [0,90,180,270].map(a=>group("translate(129 56) rotate("+a+")",oval(-3,-3,4,4,"#669656"))).join("");
+illustrations.extraMud = oval(80,55,59,33,"#e9d7bc") +
+  path("M43 49Q44 17 76 17Q97 17 105 47","none","#685642",4) +
+  path("M41 45Q73 53 107 45L98 78Q75 89 49 79Z","#a6baba","#536e6b",2.5) +
+  oval(74,46,34,9,"#765039","#543c30",2) +
+  path("M50 46q12-7 23-3t23 0","#9f7351") + line("M59 59l3 14m9-12 1 13","#d9e5d8",3) +
+  oval(113,64,7,4,"#896249") + oval(121,51,4,3,"#896249");
+illustrations.lipstick = oval(80,53,57,34,"#f2d9dd") +
+  group("rotate(20 78 51)",path("M67 48V27Q69 18 86 13Q92 14 90 27V48Z","#c94d6e","#7d4154",2) +
+  path("M67 27Q76 28 89 16","none","#ed91a0",2) +
+  path("M63 46h31v12H63Z","#dfb86b","#836848",2) +
+  path("M61 57h35v23q-17 8-35 0Z","#754c68","#553c50",2) + line("M67 61v15","#b88fa5",3)) +
+  spark(111,35,.8,"#b98144");
 export function art(kind) {
   const box = kind === "logo" ? "0 0 64 64" : "0 0 160 100";
   const body = Object.hasOwn(illustrations, kind) ? illustrations[kind] : illustrations.back;
