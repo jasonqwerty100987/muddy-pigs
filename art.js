@@ -350,6 +350,18 @@ illustrations.trophy = [
   grass(133, 85, "#7f8358", 0.72),
 ].join("");
 
+const parasolArt = path("M0 1Q14-27 34-23Q55-22 65 1Q57-5 49 1Q40-5 32 1Q23-5 16 1Q8-5 0 1Z","#df8fa9","#80536c",2) +
+  line("M32-23Q21-16 16 0M33-23Q45-16 49 0","#fff0cd",2) + line("M32 0v31q-1 9-8 5","#775545",2.5);
+illustrations.pretty = oval(79,53,63,36,"#f3dbdf") + group("translate(12 20) scale(.9)",pig(false)) +
+  group("translate(74 31) rotate(12)",parasolArt) + spark(35,24,.9,"#c48836");
+illustrations.escape = oval(78,55,63,33,"#e8dbed") + group("translate(54 28) scale(.83)",pig(false)) +
+  group("translate(21 24) rotate(-24) scale(.57)",parasolArt) + line("M20 62h30m-20 8h18m-27 8h18","#886382",2.8);
+illustrations.bird = oval(79,53,60,36,"#dfebc7") +
+  path("M39 41 63 51Q70 38 86 37Q91 16 109 27Q121 34 114 49Q109 72 82 73Q61 71 50 58Z","#417e7a","#38564c",2.4) +
+  path("M60 55Q72 62 95 44Q89 66 68 65Z","#abd4b5","#39685b",1.6) +
+  path("m115 36 13 5-13 5Z","#d9a546","#695c3d",1.4) + oval(106,35,2.5,2.5,ink) +
+  line("M81 73v7m10-8v7m23-35q14 8 14 17","#836741",2) +
+  [0,90,180,270].map(a=>group("translate(129 56) rotate("+a+")",oval(-3,-3,4,4,"#669656"))).join("");
 export function art(kind) {
   const box = kind === "logo" ? "0 0 64 64" : "0 0 160 100";
   const body = Object.hasOwn(illustrations, kind) ? illustrations[kind] : illustrations.back;

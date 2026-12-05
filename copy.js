@@ -1,4 +1,19 @@
 export const cards = {
+  pretty: [
+    ["漂亮猪","Pretty Pig"],
+    ["打扮任一只未钉门的小猪。撑伞挡雨，保留下层猪面。","Dress up any unboarded pig. Its parasol keeps the face underneath safe."],
+    ["装扮","Dress up"],
+  ],
+  escape: [
+    ["逃走","Runaway"],
+    ["移走任一只猪的装扮，恢复它之前的脏或净。","Remove any pig’s outfit to reveal its original muddy or clean face."],
+    ["还原","Reveal"],
+  ],
+  bird: [
+    ["幸运小鸟","Lucky Bird"],
+    ["继续打出或弃掉其余手牌，再补三张。其他小鸟直接弃掉。","Play or discard your remaining hand, then draw three. Extra birds are discarded."],
+    ["连出","Play on"],
+  ],
   mud: [
     ["泥巴浴", "Mud bath"],
     ["让自己的一只干净猪变脏。", "Make one of your clean pigs muddy."],
@@ -39,6 +54,10 @@ export const cards = {
   ],
 };
 export const issues = {
+  alreadyPretty:["这只猪已经打扮好了。","This pig is already dressed up."],
+  prettyDoor:["漂亮猪的猪舍不能钉门。","A pretty pig’s barn cannot be boarded up."],
+  needPretty:["逃走只能用在漂亮猪身上。","Choose a pig wearing an outfit."],
+  parasol:["漂亮猪受装扮保护，先用逃走移除。","Use Runaway to remove the outfit first."],
   choosePig: ["选择一只猪。", "Choose a pig."],
   opponentOnly: ["这张牌要用在对手的农场。", "Use this card on a rival farm."],
   ownOnly: ["这张牌要用在自己的农场。", "Use this card on your own farm."],

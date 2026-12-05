@@ -1,6 +1,6 @@
 import {
   newGame,
-  dirtyCount,
+  dirtyCount, prettyCount, nextRound, editions,
   targetIssue,
   targets,
   canExchange,
@@ -16,7 +16,7 @@ import {
   escapeHTML,
   levelName,
   homeHTML,
-  difficultyHTML,
+  difficultyHTML, editionPicker, editionName,
   lobbyHTML,
   roomMessage,
   roomInvite,
@@ -57,6 +57,7 @@ let state = null,
   entryMessage = "",
   qr = "",
   qrPending = false;
+let edition = editions.includes(read("edition")) ? read("edition") : "beauty";
 let nickname = String(read("nickname") || "").slice(0, 20);
 const incoming = new URL(location.href).searchParams.get("room");
 let joinCode = /^\d{6}$/.test(incoming || "") ? incoming : "";
@@ -113,17 +114,23 @@ const canAct = () =>
   state.winner === null &&
   state.turn === viewer;
 const count = (o) => dirtyCount(state.players[o]);
+const expansion = () => ["beauty","tournament"].includes(state?.edition);
+const goal = () => expansion() ? l("让自己的三只猪全脏或全漂亮。","Get three muddy pigs or three pretty pigs.") :
+  l(`把自己的 ${state.players[viewer].pigs.length} 只猪都弄脏。`,`Get all ${state.players[viewer].pigs.length} of your pigs muddy.`);
+const prettyStatus = pig => pig.pretty ? l("漂亮", "Pretty") : pig.dirty ? l("脏", "Mud") : l("净", "Clean");
 const round = () => Math.ceil(state.number / state.players.length);
 const pigNumber = (i) => l(`${i + 1} 号猪`, `Pig ${i + 1}`);
 const statusText = (pig) =>
   [
-    pig.dirty ? l("脏猪", "Muddy") : l("干净", "Clean"),
+    pig.pretty ? l("漂亮猪", "Pretty pig") : pig.dirty ? l("脏猪", "Muddy") : l("干净", "Clean"),
     ...["barn", "door", "rod"].filter((k) => pig[k]).map(cardName),
   ].join(" · ");
 const announce = (message) => {
   $("announcement").textContent = message;
 };
 function describe(e) {
+  if (e.kind === "bird") return l(`${seatName(e.actor)} 打出幸运小鸟${e.shown.length > 1 ? "，多余的小鸟已弃掉" : "，继续处理手牌"}`,`${seatName(e.actor)} played Lucky Bird${e.shown.length > 1 ? " and discarded extra birds" : " to play on"}.`);
+  if (e.kind === "win" && state.winKind === "pretty") return l(`${seatName(e.actor)}的猪全都打扮好了，获胜！`,`${seatName(e.actor)} won with three pretty pigs!`);
   if (e.kind === "win")
     return l(
       `${seatName(e.actor)}的猪全部变脏，获胜！`,
@@ -164,8 +171,15 @@ function renderTop() {
   $("nav").setAttribute("aria-label", l("游戏菜单", "Game menu"));
 }
 
-function targetOutcome(kind, pig) {
+function targetOutcome(kind, pig, owner) {
+  const farm = state.players[owner];
+  if ((kind === "pretty" && prettyCount(farm) + 1 === farm.pigs.length) ||
+      (kind === "escape" && pig.dirty && dirtyCount(farm) + 1 === farm.pigs.length)) {
+    return owner === viewer ? l("我方获胜","You win") : l("对手获胜","Rival wins");
+  }
   const labels = {
+    pretty: ["撑伞装扮", "Dress up"],
+    escape: pig.dirty ? ["恢复脏猪", "Reveal mud"] : ["恢复净猪", "Reveal clean"],
     mud: ["净→脏", "Mud"],
     scrub: ["脏→净", "Wash"],
     barn: ["建猪舍", "Build"],
@@ -185,13 +199,14 @@ function renderFarm(side, owner) {
     ? `<div class="opponents">${seats
         .map((o) => {
           const available =
-            ["bolt", "scrub"].includes(kind) && targets(state, kind).some((t) => t.owner === o);
-          return `${value("opponent", `data-seat="${o}" class="rival-tab ${o === owner ? "active" : ""} ${available ? "possible" : ""}" aria-pressed="${o === owner}" title="${fieldName(o)}"`)}P${o + 1} <b>${count(o)}/${state.players[o].pigs.length}</b></button>`;
+            ["bolt", "scrub","pretty","escape"].includes(kind) && targets(state, kind).some((t) => t.owner === o);
+          return `${value("opponent", `data-seat="${o}" class="rival-tab ${o === owner ? "active" : ""} ${available ? "possible" : ""}" aria-pressed="${o === owner}" title="${fieldName(o)}"`)}P${o + 1} <b>${expansion() ? l("泥","M") + count(o) + " / " + l("美","P") + prettyCount(state.players[o]) : count(o) + "/" + state.players[o].pigs.length}</b></button>`;
         })
         .join("")}</div>`
     : "";
   $(side + "-head").innerHTML =
-    `<div class="farm-title"><span class="farm-icon">${icon(side === "own" ? "barn" : "leaf")}</span><h2>${multi ? l("对手农场", "Rival farms") : fieldName(owner)}</h2>${side === "other" && (state.mode === "ai" || room?.snapshot?.seats[owner]?.bot) ? `<small class="ai-tag">AI · ${levelName(l, room?.snapshot?.seats[owner]?.level || state.difficulty || "medium")}</small>` : ""}</div>${multi ? tabs : `<div class="progress"><span class="pips">${player.pigs.map((_, i) => `<i class="${i < n ? "filled" : ""}"></i>`).join("")}</span><b>${n}/${player.pigs.length}</b><span>${l("脏猪", "muddy")}</span></div>`}`;
+    `<div class="farm-title"><span class="farm-icon">${icon(side === "own" ? "barn" : "leaf")}</span><h2>${multi ? l("对手农场", "Rival farms") : fieldName(owner)}</h2>${side === "other" && (state.mode === "ai" || room?.snapshot?.seats[owner]?.bot) ? `<small class="ai-tag">AI · ${levelName(l, room?.snapshot?.seats[owner]?.level || state.difficulty || "medium")}</small>` : ""}</div>${multi ? tabs : expansion() ? `<div class="progress beauty-count"><b>${l("脏","Mud")} ${n}/3</b><b>${l("美","Pretty")} ${prettyCount(player)}/3</b></div>` : `<div class="progress"><span class="pips">${player.pigs.map((_, i) => `<i class="${i < n ? "filled" : ""}"></i>`).join("")}</span><b>${n}/${player.pigs.length}</b><span>${l("脏猪", "muddy")}</span></div>`}`;
+  if (!player.pigs.length) $(side + "-head").innerHTML += `<small>${l("决胜局旁观","Tiebreak spectator")}</small>`;
   if (side === "other" && phase === "reveal" && aiAction) {
     const preview =
       aiAction.type === "exchange"
@@ -207,12 +222,12 @@ function renderFarm(side, owner) {
   pens.innerHTML = player.pigs
     .map((pig, index) => {
       const legal = kind && kind !== "rain" && !targetIssue(state, kind, owner, index);
-      const rain = kind === "rain" && pig.dirty;
+      const rain = kind === "rain" && (pig.pretty || pig.dirty);
       const blocked =
         owner !== viewer &&
         ((kind === "scrub" && pig.dirty && pig.door) || (kind === "bolt" && pig.barn && pig.rod));
       const preview = rain
-        ? pig.barn
+        ? pig.pretty ? l("伞挡雨","Parasol") : pig.barn
           ? l("挡雨", "Sheltered")
           : l("将洗净", "Will wash")
         : blocked
@@ -225,7 +240,7 @@ function renderFarm(side, owner) {
         aiAction?.type === "play" &&
         aiAction.owner === owner &&
         aiAction.index === index;
-      return `${value("pig", `class="pen ${legal ? "legal" : ""} ${rain ? "forecast" : ""} ${aiFocus ? "aim" : ""}" data-owner="${owner}" data-index="${index}" aria-label="${fieldName(owner)} · ${pigNumber(index)} · ${statusText(pig)}${legal ? " · " + l("可选择", "Available") : ""}"`)}<span class="target-ring"></span><span class="pen-tag ${pig.dirty ? "muddy" : ""}">${preview || (legal ? `${index + 1} · ${targetOutcome(kind, pig)}` : `<b>${index + 1}</b><i></i>${pig.dirty ? l("脏", "Mud") : l("净", "Clean")}`)}${
+      return `${value("pig", `class="pen ${legal ? "legal" : ""} ${rain ? "forecast" : ""} ${aiFocus ? "aim" : ""}" data-owner="${owner}" data-index="${index}" aria-label="${fieldName(owner)} · ${pigNumber(index)} · ${statusText(pig)}${legal ? " · " + l("可选择", "Available") : ""}"`)}<span class="target-ring"></span><span class="pen-tag ${pig.pretty ? "pretty" : pig.dirty ? "muddy" : ""}">${preview || (legal ? `${index + 1} · ${targetOutcome(kind, pig, owner)}` : `<b>${index + 1}</b><i></i>${prettyStatus(pig)}`)}${
         legal || preview
           ? ""
           : ["barn", "door", "rod"]
@@ -238,7 +253,7 @@ function renderFarm(side, owner) {
   let event = null;
   if (currentEvent) {
     const e = currentEvent;
-    if (e.kind === "win")
+    if (e.kind === "win" && owner === state.winner)
       event = { id: e.id, kind: "win", indices: player.pigs.map((_, i) => i), before: player.pigs };
     else if (e.kind !== "win" && (e.indices[owner].length || e.kind === "rain"))
       event = { id: e.id, kind: e.kind, indices: e.indices[owner], before: e.before[owner] };
@@ -247,6 +262,8 @@ function renderFarm(side, owner) {
 }
 
 function targetPrompt(kind) {
+  if (kind === "bird") return l("打出小鸟后，可继续出剩下的手牌，最后一起补牌。","Play the bird, use or discard the remaining cards, then refill.");
+  if (["pretty","escape"].includes(kind) && targets(state,kind).length) return l("可选自己或对手的猪。点发亮的目标出牌。","Tap a highlighted pig on either farm.");
   if (kind === "rain") {
     const losses = rainLosses(state);
     return (
@@ -290,6 +307,10 @@ function renderHand() {
     button.setAttribute("aria-pressed", String(selected));
   }
   const cmd = $("commands");
+  if (state.winner !== null) {
+    cmd.innerHTML = value("show-result", 'class="solid-button"') + l("查看本局结果","View result") + "</button>";
+    return;
+  }
   const exchange = !hideHand && isMyTurn && canExchange(state);
   const offlineSeat = room?.snapshot?.seats[state.turn];
   const waitingForSeat = room && !room.lost && !offlineSeat?.online && state.winner === null;
@@ -308,7 +329,7 @@ function renderHand() {
         ? aiPreview()
         : phase === "resolve" && currentEvent
           ? describe(currentEvent)
-          : isMyTurn
+          : isMyTurn && state.bird ? l("幸运小鸟连出中 · 继续出牌或弃牌，最后补三张。","Lucky Bird · play or discard the rest of your hand before drawing.") : isMyTurn
             ? exchange
               ? l(
                   "三张都无法使用，可以一次换三张。",
@@ -316,7 +337,7 @@ function renderHand() {
                 )
               : l("选一张手牌，查看它能影响哪些猪。", "Pick a card to see which pigs it affects.")
             : l("等待对手行动。", "Waiting for the other farm."));
-  cmd.innerHTML = `<span class="action-hint" role="status">${hint}</span><span class="action-buttons">${kind && isMyTurn ? `${value("discard", 'class="text-button"')}${l("弃这张", "Discard")}</button>` : ""}${kind === "rain" && isMyTurn ? `${value("rain", 'class="solid-button"')}${l("打出大雨", "Play rainstorm")}</button>` : ""}${exchange ? `${value("exchange", 'class="solid-button"')}${l("公开换三张", "Exchange all 3")}</button>` : ""}</span>`;
+  cmd.innerHTML = `<span class="action-hint" role="status">${hint}</span><span class="action-buttons">${kind && isMyTurn ? `${value("discard", 'class="text-button"')}${l("弃这张", "Discard")}</button>` : ""}${kind === "bird" && isMyTurn ? value("bird", 'class="solid-button"') + l("打出小鸟","Play bird") + "</button>" : ""}${kind === "rain" && isMyTurn ? `${value("rain", 'class="solid-button"')}${l("打出大雨", "Play rainstorm")}</button>` : ""}${exchange ? `${value("exchange", 'class="solid-button"')}${l("公开换三张", "Exchange all 3")}</button>` : ""}</span>`;
 }
 
 function aiPreview() {
@@ -326,6 +347,7 @@ function aiPreview() {
   const k = state.players[state.turn].hand[aiAction.slot];
   if (aiAction.type === "discard")
     return l(`榛果准备弃掉${cardName(k)}。`, `Hazel will discard ${cardName(k)}.`);
+  if (k === "bird") return l("榛果准备打出幸运小鸟。","Hazel is about to play Lucky Bird.");
   if (k === "rain") return l("榛果准备打出大雨。", "Hazel is about to play Rainstorm.");
   return l(
     `榛果将对${seatName(aiAction.owner)}的${pigNumber(aiAction.index)}使用${cardName(k)}。`,
@@ -335,8 +357,13 @@ function aiPreview() {
 function pileTotals() {
   return `<b>${state.deckCount ?? state.deck.length}</b> ${l("抽牌", "deck")} <em>·</em> <b>${state.discard.length}</b> ${l("弃牌", "discard")}`;
 }
+function scoreboard() {
+  const t = state.series;
+  if (!t) return "";
+  const names = state.players.map((_,i)=>`<li><span>${seatName(i)}</span><b>${t.scores[i]} ${l("分","pts")}</b></li>`).join("");
+  return `<div class="series-board"><strong>${l("奖杯","Trophies")} ${t.pretty}/3 · ${l("泥桶","Buckets")} ${t.mud}/3</strong><ul>${names}</ul></div>`;
+}
 function renderSide() {
-  const n = state.players[viewer].pigs.length;
   const turnTitle =
     state.winner !== null
       ? l(`${seatName(state.winner)}赢了`, `${seatName(state.winner)} won`)
@@ -350,7 +377,7 @@ function renderSide() {
               ? l(`${seatName(state.turn)}的回合`, `${seatName(state.turn)}’s turn`)
               : l("对手回合", "Rival’s turn");
   $("turn").innerHTML =
-    `<div class="turn-kicker">${icon("sun")}<span>${l(`第 ${round()} 轮`, `Round ${round()}`)}</span></div><h2>${turnTitle}</h2><p>${l(`把自己的 ${n} 只猪都弄脏。`, `Get all ${n} of your pigs muddy.`)}</p><div class="turn-art" aria-hidden="true">${art("logo")}</div>`;
+    `<div class="turn-kicker">${icon("sun")}<span>${state.series ? l(`锦标赛 · 第 ${state.series.round} 局`,`Tournament · Round ${state.series.round}`) : editionName(l,state.edition) + " · " + l(`第 ${round()} 轮`, `Round ${round()}`)}</span></div><h2>${turnTitle}</h2><p>${goal()}</p><div class="turn-art" aria-hidden="true">${art("logo")}</div>`;
   $("mobile-ledger").innerHTML = icon("log") + pileTotals();
   $("mobile-ledger").setAttribute("aria-label", l("查看农场日志和牌堆", "View farm journal and piles"));
   const last = state.discard.at(-1);
@@ -361,7 +388,7 @@ function renderSide() {
   recent.hidden = false;
   recent.innerHTML = events.length
     ? `${value("recent", `aria-expanded="${mobileLogOpen}"`)}${icon("clock")}<span>${describe(events[0])}</span><b>${mobileLogOpen ? l("收起", "Hide") : l("最近", "Recent")}</b></button>${mobileLogOpen ? `<ol>${events.map((e) => `<li>${describe(e)}</li>`).join("")}</ol>` : ""}`
-    : `<span class="opening-goal">${icon("flag")}${l(`先把自己的 ${n} 只猪都弄脏即可获胜。`, `Be first to get all ${n} of your pigs muddy.`)}</span>`;
+    : `<span class="opening-goal">${icon("flag")}${goal()}</span>`;
   if (currentCard()) $("turn").querySelector("p").textContent = targetPrompt(currentCard());
 
   $("journal").innerHTML =
@@ -433,7 +460,7 @@ function renderModal() {
   if (modal === "difficulty") {
     layer.innerHTML = dialog(
       levelContext === "quick" ? l("快速 1v1", "Quick duel") : l("添加 AI 对手", "Add an AI player"),
-      difficultyHTML(l),
+      (levelContext === "quick" ? editionPicker(l,edition) : "") + difficultyHTML(l),
     );
   } else if (modal === "join") {
     layer.innerHTML = dialog(
@@ -443,7 +470,7 @@ function renderModal() {
   } else if (modal === "local") {
     layer.innerHTML = dialog(
       l("同屏轮流玩", "Pass & play"),
-      `<p>${l("选择人数，在同一台设备上交替查看手牌。", "Choose the number of players sharing this device.")}</p><div class="seat-options">${[2, 3, 4].map((n) => `${value("seats", `data-option="${n}" class="option ${n === setupSeats ? "chosen" : ""}" aria-pressed="${n === setupSeats}"`)}${n}</button>`).join("")}</div>${closeButton("start", l("发牌开局", "Deal cards"))}`,
+      editionPicker(l,edition) + `<p>${l("选择人数，在同一台设备上交替查看手牌。", "Choose the number of players sharing this device.")}</p><div class="seat-options">${[2, 3, 4].map((n) => `${value("seats", `data-option="${n}" class="option ${n === setupSeats ? "chosen" : ""}" aria-pressed="${n === setupSeats}"`)}${n}</button>`).join("")}</div>${closeButton("start", l("发牌开局", "Deal cards"))}`,
     );
   } else if (modal === "room-menu") {
     const v = room.snapshot;
@@ -459,7 +486,7 @@ function renderModal() {
   } else if (modal === "rules") {
     layer.innerHTML = dialog(
       l("游戏玩法", "How to play"),
-      `<ol class="rule-list">${ruleText
+      `<h3>${l("小猪选美","Pretty Pigs")}</h3><p>${l("每人三只猪，全脏或全漂亮立即获胜。漂亮猪能盖在任何一方的干净猪或脏猪上，钉门的猪除外。撑伞的猪不怕雨、泥巴和刷洗，也不能钉门。","Each player has three pigs. Win with three muddy or three pretty pigs. Dress up any unboarded pig on either farm. Its parasol protects it from rain, mud and brushes. Its barn cannot be boarded.")}</p><p>${l("逃走会移除装扮，露出原来的猪面。幸运小鸟让你依次打出或弃掉其余手牌，最后补三张；多余的小鸟直接弃掉。","Runaway reveals the pig’s original face. Lucky Bird lets you play or discard the rest of your hand in order, then draw three. Extra birds are discarded.")}</p><p>${l("锦标赛里，全漂亮拿奖杯，全脏拿泥桶。两叠各值 1、2、3 分；一叠发完就比总分，并列领先者再打一局。","In tournaments, a pretty win earns a trophy and a muddy win earns a bucket. Each stack awards 1, 2 and 3 points. Once either runs out, the highest score wins. Tied leaders play a decider.")}</p><h3>${l("经典规则","Classic rules")}</h3><ol class="rule-list">${ruleText
         .map(
           (s, i) =>
             `<li><strong>${translated(
@@ -473,12 +500,12 @@ function renderModal() {
         )
         .join(
           "",
-        )}</ol>${value("motion", `class="motion" aria-pressed="${reduced}"`)}${icon("settings")}${l("减少动态效果", "Reduced motion")}<b>${reduced ? l("开", "On") : l("关", "Off")}</b></button><p class="credits">Frank Bebenroth · Drecksau · KOSMOS<br><a href="https://www.brettspielversand.de/mediafiles/spieleanleitungen/kosmos/03-0113_drecksau_anleitung.pdf" target="_blank" rel="noopener noreferrer">${l("原版说明书（德文）", "Original rules (German)")}</a></p>`,
+        )}</ol>${value("motion", `class="motion" aria-pressed="${reduced}"`)}${icon("settings")}${l("减少动态效果", "Reduced motion")}<b>${reduced ? l("开", "On") : l("关", "Off")}</b></button><p class="credits">Frank Bebenroth · Drecksau · KOSMOS<br><a href="https://www.brettspielversand.de/mediafiles/spieleanleitungen/kosmos/03-0113_drecksau_anleitung.pdf" target="_blank" rel="noopener noreferrer">${l("原版说明书（德文）", "Original rules (German)")}</a> · <a href="https://schweinsworld.de/downloads1/13006-Drecksau-sauschoen-spielanleitung.pdf" target="_blank" rel="noopener noreferrer">${l("选美扩展说明","Expansion rules")}</a></p>`,
     );
   } else if (modal === "history") {
     layer.innerHTML = dialog(
       l("农场日志", "Farm journal"),
-      `<p class="dialog-note">${pileTotals()}</p><ol class="history-list">${
+      `<p class="dialog-note">${pileTotals()}</p>${scoreboard()}<ol class="history-list">${
         state.history
           .slice()
           .reverse()
@@ -492,7 +519,7 @@ function renderModal() {
       pig = state.players[owner].pigs[index];
     layer.innerHTML = dialog(
       `${fieldName(owner)} · ${pigNumber(index)}`,
-      `<canvas class="pig-portrait" width="440" height="256" aria-hidden="true"></canvas><h3>${pig.dirty ? l("这是一只脏猪", "This pig is muddy") : l("这只猪很干净", "This pig is clean")}</h3><ul class="protection">${[
+      `<canvas class="pig-portrait" width="440" height="256" aria-hidden="true"></canvas><h3>${pig.pretty ? l("漂亮猪 · 逃走后恢复为","Pretty pig · Runaway reveals ") + (pig.dirty ? l("脏猪","muddy") : l("净猪","clean")) : pig.dirty ? l("这是一只脏猪", "This pig is muddy") : l("这只猪很干净", "This pig is clean")}</h3><ul class="protection">${[
         ["barn", l("挡雨", "Stops rain")],
         ["door", l("挡农夫", "Stops farmers")],
         ["rod", l("防闪电", "Stops lightning")],
@@ -503,7 +530,7 @@ function renderModal() {
         )
         .join("")}</ul>`,
     );
-    drawPigPortrait(layer.querySelector(".pig-portrait"), pig.dirty, index, owner === viewer);
+    drawPigPortrait(layer.querySelector(".pig-portrait"), pig.dirty, index, owner === viewer, pig.pretty);
   } else if (modal === "pass") {
     layer.innerHTML = dialog(
       l("轮到下一位农场主", "Pass the device"),
@@ -512,12 +539,18 @@ function renderModal() {
       "center",
     );
   } else if (modal === "victory") {
-    layer.innerHTML = dialog(
-      l("农场大获全胜！", "A farmyard victory!"),
-      `<div class="win-art">${art("trophy")}</div><h3>${l(`${seatName(state.winner)}赢了！`, `${seatName(state.winner)} won!`)}</h3><p>${l(`${count(state.winner)} 只小猪全都滚进了泥里。`, `All ${count(state.winner)} pigs are muddy.`)}</p>${room ? (room.host ? closeButton("rematch", l("再来一局", "Play again")) : closeButton("close", l("等房主再开一局", "Wait for host"))) : closeButton("back-home", l("返回首页", "Back to home"))}${value("close", 'class="text-button"')}${l("回看牌桌", "View final table")}</button>`,
-      true,
-      "center victory",
-    );
+    const series = state.series;
+    const champion = series?.champion;
+    const continuing = series && champion == null;
+    const pretty = state.winKind === "pretty";
+    const result = pretty ? l("三只猪全部打扮好了。","All three pigs are dressed up.") :
+      l(`${count(state.winner)} 只小猪全都滚进了泥里。`, `All ${count(state.winner)} pigs are muddy.`);
+    const reward = series && !(series.finalists && champion != null) ? l(`本局获得${pretty ? "奖杯" : "泥桶"}，计 ${series[state.winKind]} 分。`,`This round earns a ${pretty ? "trophy" : "bucket"} worth ${series[state.winKind]} points.`) : "";
+    const next = continuing ? (!room || room.host ? closeButton("next-round", series.finalists ? l("开始决胜局","Play tiebreak") : l("下一局","Next round")) : l("等待房主发牌","Waiting for the host to deal")) :
+      room ? (room.host ? closeButton("rematch",l("再来一局","Play again")) : l("等待房主","Waiting for host")) : closeButton("back-home",l("返回首页","Back to home"));
+    layer.innerHTML = dialog(champion != null ? l("锦标赛冠军","Tournament champion") : pretty ? l("选美冠军！","Best in show!") : l("农场大获全胜！","A farmyard victory!"),
+      `<div class="win-art">${art(pretty ? "pretty" : "trophy")}</div><h3>${seatName(champion ?? state.winner)}${l("赢了！"," won!")}</h3><p>${seatName(state.winner)} · ${result} ${reward}</p>${scoreboard()}${next}${value("close",'class="text-button"')}${l("回看牌桌","View final table")}</button>`, true,"center");
+
   }
 }
 
@@ -583,7 +616,7 @@ function play(action) {
       ? document.querySelector(`[data-act="card"][data-slot="${action.slot}"]`)
       : document.querySelector(".other .farm-title");
   const to =
-    action.type === "play" && kind !== "rain"
+    action.type === "play" && !["rain","bird"].includes(kind)
       ? document.querySelector(`.pen[data-owner="${action.owner}"][data-index="${action.index}"]`)
       : action.type === "play"
         ? document.querySelector(".farms")
@@ -621,7 +654,7 @@ function finishResolution() {
   } else {
     phase = "ready";
     currentEvent = null;
-    if (state.mode === "local") {
+    if (state.mode === "local" && viewer !== state.turn) {
       modal = "pass";
       viewer = state.turn;
       opponent = (viewer + 1) % state.players.length;
@@ -658,7 +691,7 @@ function restart() {
   phase = "ready";
   mobileLogOpen = false;
   screen = "table";
-  state = newGame(setupMode === "ai" ? 2 : setupSeats, setupMode);
+  state = newGame(setupMode === "ai" ? 2 : setupSeats, setupMode, Math.random, edition);
   state.difficulty = soloLevel;
   state.humanName = nickname.trim();
   viewer = 0;
@@ -784,7 +817,7 @@ async function enterRoom(host, restore = null) {
   const live = new FarmRoom(syncRoom, roomNotice);
   room = live;
   try {
-    await live.open({ host, name, code: host ? null : joinCode, restore });
+    await live.open({ host, name, edition, code: host ? null : joinCode, restore });
   } catch (e) {
     if (room !== live) return;
     live.close(false, false);
@@ -863,6 +896,10 @@ document.addEventListener("click", (e) => {
     openModal("difficulty");
     return;
   }
+  if (act === "edition" && editions.includes(b.dataset.edition)) {
+    if (screen === "lobby") { room?.setEdition(b.dataset.edition); return; }
+    edition = b.dataset.edition; store("edition",edition); renderModal(); return;
+  }
   if (act === "level") {
     const level = b.dataset.level;
     if (!levels.includes(level)) return;
@@ -915,6 +952,17 @@ document.addEventListener("click", (e) => {
   if (act === "deal") {
     room.deal();
     return;
+  }
+  if (act === "show-result" && state?.winner != null) { openModal("victory"); return; }
+  if (act === "next-round") {
+    if (room) { room.nextRound(); return; }
+    const next = nextRound(state);
+    if (!next) return;
+    resetTurnUI(); state = next;
+    viewer = state.mode === "ai" ? 0 : state.turn;
+    opponent = (viewer + 1) % state.players.length;
+    modal = state.mode === "local" ? "pass" : null;
+    save(); render(); scheduleAI(); return;
   }
   if (act === "rematch") {
     room.lobby();
@@ -1003,7 +1051,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (!canAct()) return;
-    if (kind === "rain") {
+    if (["rain","bird"].includes(kind)) {
       notice = targetPrompt(kind);
       renderHand();
       return;
@@ -1021,6 +1069,7 @@ document.addEventListener("click", (e) => {
   if (!canAct()) return;
   if (act === "exchange") play({ type: "exchange" });
   if (act === "discard" && selection !== null) play({ type: "discard", slot: selection });
+  if (act === "bird" && currentCard() === "bird") play({ type:"play", slot:selection });
   if (act === "rain" && currentCard() === "rain") play({ type: "play", slot: selection });
 });
 document.addEventListener("keydown", (e) => {

@@ -1,4 +1,4 @@
-import { newGame, applyAction, chooseMove } from "./rules.js";
+import { newGame, applyAction, chooseMove, nextRound, editions } from "./rules.js";
 
 const storeKey = "muddy-pigs:room-v1";
 const namespace = "muddy-pigs-farm-v1-";
@@ -44,6 +44,7 @@ export function publicView(room, id, online) {
     me,
     match: room.match,
     rev: room.rev,
+    edition: room.edition || "classic",
     seats: room.seats.map((p) => ({ ...p, online: p.bot || online.has(p.id) })),
     game: g
       ? {
@@ -61,7 +62,7 @@ export function acceptMove(room, id, rev, move) {
   if (!g || room.rev !== rev || room.seats[g.turn]?.id !== id || !move || typeof move !== "object")
     return false;
   const action = { type: move.type, slot: move.slot };
-  if (action.type === "play" && g.players[g.turn].hand[action.slot] !== "rain") {
+  if (action.type === "play" && !["rain","bird"].includes(g.players[g.turn].hand[action.slot])) {
     action.owner = move.owner;
     action.index = move.index;
   }
@@ -80,7 +81,7 @@ export class FarmRoom {
     this.online = new Set();
     this.closed = false;
   }
-  async open({ host, name, code, restore }) {
+  async open({ host, name, code, restore, edition = "beauty" }) {
     this.host = host;
     this.name = name;
     this.code = restore?.code || code || newCode();
@@ -89,6 +90,7 @@ export class FarmRoom {
     if (host) {
       this.room = restore?.room || {
         seats: [{ id: this.id, name, bot: false }],
+        edition,
         game: null,
         match: 0,
         rev: 0,
@@ -432,7 +434,23 @@ export class FarmRoom {
       !this.room.seats.every((s) => s.bot || this.online.has(s.id))
     )
       return;
-    this.room.game = newGame(this.room.seats.length, "online");
+    this.room.game = newGame(this.room.seats.length, "online", Math.random, this.room.edition || "classic");
+    this.room.match++;
+    this.room.event = null;
+    this.room.rev++;
+    this.emit();
+  }
+  setEdition(edition) {
+    if (!this.host || this.room.game || !editions.includes(edition)) return;
+    this.room.edition = edition;
+    this.room.rev++;
+    this.emit();
+  }
+  nextRound() {
+    if (!this.host) return;
+    const next = nextRound(this.room.game);
+    if (!next) return;
+    this.room.game = next;
     this.room.match++;
     this.room.event = null;
     this.room.rev++;

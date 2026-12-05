@@ -613,8 +613,36 @@ function pig(g, time, index, dirty, pose, reduced, variation) {
 }
 
 // A close-up of the same animal the player tapped, using the table's mesh and markings.
-export function drawPigPortrait(canvas, dirty, index, ownFarm) {
+function parasol(g, amount, sway) {
+  if (amount <= 0) return;
+  g.save();
+  g.translate(.6, -.63);
+  g.rotate(-.19 + sway);
+  g.scale(amount, amount);
+  line(g, [[0,.02],[0,-1.25]], "#745544", .04);
+  g.beginPath();
+  g.moveTo(-.69,-.91);
+  g.quadraticCurveTo(-.42,-1.39,0,-1.35);
+  g.quadraticCurveTo(.48,-1.32,.69,-.91);
+  g.quadraticCurveTo(.52,-1.01,.34,-.91);
+  g.quadraticCurveTo(.14,-1.00,0,-.91);
+  g.quadraticCurveTo(-.19,-1.00,-.34,-.91);
+  g.quadraticCurveTo(-.53,-1.01,-.69,-.91);
+  g.fillStyle = "#e58da6"; g.fill();
+  g.strokeStyle = "#895671"; g.lineWidth = .025; g.stroke();
+  line(g, [[-.34,-.94],[-.20,-1.23],[0,-1.35],[.17,-1.23],[.34,-.94]], "#fff0cd", .035);
+  oval(g,0,-1.36,.045,.055,"#e7be66");
+  g.restore();
+  g.save();
+  g.translate(.18,-.59);
+  g.scale(amount,amount);
+  polygon(g,[[-.23,-.13],[0,-.025],[.21,-.14],[.19,.12],[0,.035],[-.21,.12]],"#cb6484","#884658",.023);
+  oval(g,0,0,.058,.055,"#f6d77e");
+  g.restore();
+}
+export function drawPigPortrait(canvas, dirty, index, ownFarm, pretty = false) {
   const g = canvas.getContext("2d");
+  dirty = dirty && !pretty;
   g.setTransform(
     canvas.height / 2.45,
     0,
@@ -634,6 +662,7 @@ export function drawPigPortrait(canvas, dirty, index, ownFarm) {
     true,
     ownFarm ? 0 : 1,
   );
+  if (pretty) parasol(g,1,0);
 }
 
 const shedYaw = -0.11;
@@ -909,7 +938,7 @@ function brush(g, p) {
 
 function renderPigSlot(g, slotX, base, s, actor, old, action, u, index, side, reduced, time) {
   const seed = side === "own" ? 1 : 4,
-    dirty = actor.dirty;
+    dirty = actor.dirty && !actor.pretty;
   const prior = old || actor;
   g.save();
   g.translate(slotX, base);
@@ -950,6 +979,7 @@ function renderPigSlot(g, slotX, base, s, actor, old, action, u, index, side, re
   shedBack(g, props);
   g.restore();
   const pose = { jump: 0, roll: 0, squash: 0, nod: 0, eyes: false, busy: Boolean(action) };
+  if (action === "pretty" || action === "escape") pose.jump = .25 * wave(u);
   if (action === "mud") {
     pose.jump = 0.45 * wave(u / 0.51);
     pose.roll = -0.57 * wave((u - 0.15) / 0.5);
@@ -980,6 +1010,11 @@ function renderPigSlot(g, slotX, base, s, actor, old, action, u, index, side, re
       g.restore();
     }
   } else pig(g, time, index, action === "mud" && u < 0.38 ? prior.dirty : dirty, pose, reduced, variant);
+  if (actor.pretty || action === "escape") {
+    const size = action === "pretty" ? ease(u * 2) : action === "escape" ? 1 - ease(u * 2) : 1;
+    parasol(g, size, reduced ? 0 : Math.sin(time * 2 + index) * .025);
+    if (action === "pretty") twinkle(g, -.7, -1.3, .19 * wave(u), 1);
+  }
   g.save();
   if (action === "bolt") g.globalAlpha *= Math.min(1, props.frame * 3);
   shedFront(g, props);
